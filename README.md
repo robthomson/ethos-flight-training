@@ -6,12 +6,14 @@ Current games:
 
 - Rolling Harrier
 - Rifle Roll
+- Rolling No Name
 
 ## Project Layout
 
 - `src/ethos-flight-training/main.lua` - system tool entrypoint
 - `src/ethos-flight-training/games/rolling-harrier/game.lua` - rolling-harrier game wrapper
 - `src/ethos-flight-training/games/rifle-roll/game.lua` - rifle-roll game wrapper
+- `src/ethos-flight-training/games/rolling-no-name/game.lua` - rolling-no-name game wrapper
 - `src/ethos-flight-training/games/shared/trainer-core.lua` - shared trainer engine
 - `.vscode` - deploy scripts/tasks/launch configuration
 - `.github/workflows` - PR/snapshot/release ZIP automation
@@ -63,6 +65,7 @@ Settings page options (per game):
 - Roll intent threshold
 - Overshoot limit (`0` disables)
 - Step timeout (`x0.1s`, `0` disables)
+- Step hold (`x0.1s`, `0` disables; used by maneuvers that define a hold step)
 - Reset best streak
 
 ## Release tags

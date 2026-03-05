@@ -7,16 +7,16 @@ local function buildTrainer(def)
 
     local CH_ELE = "ele"
     local CH_RUD = "rud"
+    local CH_AIL = "ail"
 
     local ACTIVE_RENDER_FPS = 35
     local IDLE_RENDER_FPS = 12
     local ACTIVE_INVALIDATE_DT = 1 / ACTIVE_RENDER_FPS
     local IDLE_INVALIDATE_DT = 1 / IDLE_RENDER_FPS
 
-    local STEP_COUNT = 4
     local ERROR_FRAMES_REQUIRED = 3
 
-    local CONFIG_VERSION = 2
+    local CONFIG_VERSION = 3
     local CONFIG_BUTTON_CATEGORY = 0
     local CONFIG_BUTTON_VALUE = 128
 
@@ -24,6 +24,8 @@ local function buildTrainer(def)
     local TITLE = def.title or "Trainer"
     local MODE_LABEL = def.modeLabel or TITLE
     local CONFIG_FILE = def.configFile or (GAME_ID .. ".cfg")
+    local REQUIRE_CENTER_BETWEEN_STEPS = def.centerBetweenSteps ~= false
+    local REQUIRE_ROLL_DIRECTION = def.requireRollDirection ~= false
 
     local DEFAULT_THRESHOLDS = {
         rudder = def.thresholds and def.thresholds.rudder or 300,
@@ -31,8 +33,43 @@ local function buildTrainer(def)
         centerDeadband = def.thresholds and def.thresholds.centerDeadband or 120,
         overshoot = def.thresholds and def.thresholds.overshoot or nil,
         stepTimeout = def.thresholds and def.thresholds.stepTimeout or nil,
+        stepHold = def.thresholds and def.thresholds.stepHold or nil,
         rollIntent = def.thresholds and def.thresholds.rollIntent or 280
     }
+
+    local DEFAULT_SEQUENCE = {
+        {
+            name = {right = "Left Rudder", left = "Right Rudder"},
+            channel = CH_RUD,
+            dir = {right = -1, left = 1},
+            threshold = "rudder"
+        },
+        {
+            name = "Push Elevator",
+            channel = CH_ELE,
+            dir = 1,
+            threshold = "elevator"
+        },
+        {
+            name = {right = "Right Rudder", left = "Left Rudder"},
+            channel = CH_RUD,
+            dir = {right = 1, left = -1},
+            threshold = "rudder"
+        },
+        {
+            name = "Pull Elevator",
+            channel = CH_ELE,
+            dir = -1,
+            threshold = "elevator"
+        }
+    }
+
+    local SEQUENCE_DEFS = def.sequence
+    if type(SEQUENCE_DEFS) ~= "table" or #SEQUENCE_DEFS < 1 then
+        SEQUENCE_DEFS = DEFAULT_SEQUENCE
+    end
+
+    local STEP_COUNT = #SEQUENCE_DEFS
 
     local function clamp(v, lo, hi)
         if v < lo then
@@ -339,6 +376,7 @@ local function buildTrainer(def)
 
         local overshootRaw = toInt(cfg.overshoot, DEFAULT_THRESHOLDS.overshoot or 0)
         local stepTimeoutTenthsRaw = toInt(cfg.stepTimeoutTenths, (DEFAULT_THRESHOLDS.stepTimeout and math.floor((DEFAULT_THRESHOLDS.stepTimeout * 10) + 0.5)) or 0)
+        local stepHoldTenthsRaw = toInt(cfg.stepHoldTenths, (DEFAULT_THRESHOLDS.stepHold and math.floor((DEFAULT_THRESHOLDS.stepHold * 10) + 0.5)) or 0)
 
         local thresholds = {
             rudder = clamp(toInt(cfg.rudder, DEFAULT_THRESHOLDS.rudder), 60, 700),
@@ -346,7 +384,8 @@ local function buildTrainer(def)
             centerDeadband = clamp(toInt(cfg.centerDeadband, DEFAULT_THRESHOLDS.centerDeadband), 20, 400),
             rollIntent = clamp(toInt(cfg.rollIntent, DEFAULT_THRESHOLDS.rollIntent), 80, 700),
             overshoot = overshootRaw > 0 and clamp(overshootRaw, 120, 900) or nil,
-            stepTimeout = stepTimeoutTenthsRaw > 0 and clamp(stepTimeoutTenthsRaw, 5, 200) / 10.0 or nil
+            stepTimeout = stepTimeoutTenthsRaw > 0 and clamp(stepTimeoutTenthsRaw, 5, 200) / 10.0 or nil,
+            stepHold = stepHoldTenthsRaw > 0 and clamp(stepHoldTenthsRaw, 1, 50) / 10.0 or nil
         }
 
         local bestStreak = clamp(toInt(cfg.bestStreak, 0), 0, 99999)
@@ -362,6 +401,7 @@ local function buildTrainer(def)
         local thresholds = state.thresholds or DEFAULT_THRESHOLDS
         local overshoot = thresholds.overshoot and clamp(math.floor((thresholds.overshoot or 0) + 0.5), 120, 900) or 0
         local stepTimeoutTenths = thresholds.stepTimeout and clamp(math.floor((thresholds.stepTimeout * 10) + 0.5), 5, 200) or 0
+        local stepHoldTenths = thresholds.stepHold and clamp(math.floor((thresholds.stepHold * 10) + 0.5), 1, 50) or 0
 
         local payload = {
             "version=" .. tostring(CONFIG_VERSION),
@@ -371,7 +411,8 @@ local function buildTrainer(def)
             "centerDeadband=" .. tostring(clamp(math.floor(tonumber(thresholds.centerDeadband) or DEFAULT_THRESHOLDS.centerDeadband), 20, 400)),
             "rollIntent=" .. tostring(clamp(math.floor(tonumber(thresholds.rollIntent) or DEFAULT_THRESHOLDS.rollIntent), 80, 700)),
             "overshoot=" .. tostring(overshoot),
-            "stepTimeoutTenths=" .. tostring(stepTimeoutTenths)
+            "stepTimeoutTenths=" .. tostring(stepTimeoutTenths),
+            "stepHoldTenths=" .. tostring(stepHoldTenths)
         }
 
         local f
@@ -440,45 +481,144 @@ local function buildTrainer(def)
         return 0
     end
 
-    local function stepFor(state, stepIndex)
-        local direction = state.rollDir
-        if direction == 0 then
+    local function resolveByDirection(value, isRight)
+        if type(value) ~= "table" then
+            return value
+        end
+
+        local sideKey = isRight and "right" or "left"
+        if value[sideKey] ~= nil then
+            return value[sideKey]
+        end
+
+        if isRight and value[1] ~= nil then
+            return value[1]
+        end
+        if (not isRight) and value[2] ~= nil then
+            return value[2]
+        end
+
+        return value.default
+    end
+
+    local function normalizeChannel(channel)
+        if channel == CH_ELE or channel == "elevator" then
+            return CH_ELE
+        end
+        if channel == CH_RUD or channel == "rudder" then
+            return CH_RUD
+        end
+        if channel == CH_AIL or channel == "aileron" then
+            return CH_AIL
+        end
+        return nil
+    end
+
+    local function resolveStepThreshold(state, rawThreshold, channel)
+        local t = state.thresholds
+
+        if type(rawThreshold) == "string" and type(t[rawThreshold]) == "number" then
+            return math.abs(t[rawThreshold])
+        end
+
+        local numeric = tonumber(rawThreshold)
+        if numeric then
+            return math.abs(numeric)
+        end
+
+        if channel == CH_ELE then
+            return t.elevator
+        end
+        return t.rudder
+    end
+
+    local function resolveStepName(stepDef, isRight, channel, direction)
+        local configured = resolveByDirection(stepDef and stepDef.name, isRight)
+        if type(configured) == "string" and configured ~= "" then
+            return configured
+        end
+
+        if channel == CH_ELE then
+            return direction > 0 and "Push Elevator" or "Pull Elevator"
+        end
+        if channel == CH_RUD then
+            return direction > 0 and "Right Rudder" or "Left Rudder"
+        end
+
+        return "Move"
+    end
+
+    local function resolveStepHoldSeconds(state, rawHold)
+        if rawHold == nil or rawHold == false then
             return nil
         end
 
-        local t = state.thresholds
-        local right = direction == 1
-        local firstRudderDir = right and -1 or 1
-        local secondRudderDir = right and 1 or -1
+        if rawHold == true then
+            local configured = state and state.thresholds and state.thresholds.stepHold
+            if configured and configured > 0 then
+                return configured
+            end
+            return nil
+        end
 
-        local steps = {
-            {
-                name = right and "Left Rudder" or "Right Rudder",
-                channel = CH_RUD,
-                dir = firstRudderDir,
-                threshold = t.rudder
-            },
-            {
-                name = "Push Elevator",
-                channel = CH_ELE,
-                dir = 1,
-                threshold = t.elevator
-            },
-            {
-                name = right and "Right Rudder" or "Left Rudder",
-                channel = CH_RUD,
-                dir = secondRudderDir,
-                threshold = t.rudder
-            },
-            {
-                name = "Pull Elevator",
-                channel = CH_ELE,
-                dir = -1,
-                threshold = t.elevator
-            }
+        local numeric = tonumber(rawHold)
+        if numeric and numeric > 0 then
+            return numeric
+        end
+
+        return nil
+    end
+
+    local function stepFor(state, stepIndex)
+        local direction = state.rollDir
+        if REQUIRE_ROLL_DIRECTION and direction == 0 then
+            return nil
+        end
+
+        local stepDef = SEQUENCE_DEFS[stepIndex]
+        if type(stepDef) ~= "table" then
+            return nil
+        end
+
+        local isRight = direction ~= -1
+        local channel = normalizeChannel(stepDef.channel)
+        if not channel then
+            return nil
+        end
+
+        local resolvedDir = resolveByDirection(stepDef.dir, isRight)
+        local dir = tonumber(resolvedDir)
+        if not dir or dir == 0 then
+            return nil
+        end
+        dir = dir > 0 and 1 or -1
+
+        local requires = {}
+        if type(stepDef.requires) == "table" then
+            for _, requireDef in ipairs(stepDef.requires) do
+                if type(requireDef) == "table" then
+                    local requireChannel = normalizeChannel(requireDef.channel)
+                    local requireDirRaw = resolveByDirection(requireDef.dir, isRight)
+                    local requireDir = tonumber(requireDirRaw)
+                    if requireChannel and requireDir and requireDir ~= 0 then
+                        requires[#requires + 1] = {
+                            channel = requireChannel,
+                            dir = requireDir > 0 and 1 or -1,
+                            threshold = resolveStepThreshold(state, resolveByDirection(requireDef.threshold, isRight), requireChannel)
+                        }
+                    end
+                end
+            end
+        end
+
+        return {
+            name = resolveStepName(stepDef, isRight, channel, dir),
+            channel = channel,
+            dir = dir,
+            threshold = resolveStepThreshold(state, resolveByDirection(stepDef.threshold, isRight), channel),
+            holdSeconds = resolveStepHoldSeconds(state, resolveByDirection(stepDef.hold, isRight)),
+            requires = requires
         }
-
-        return steps[stepIndex]
     end
 
     local function channelValue(state, channel)
@@ -488,7 +628,15 @@ local function buildTrainer(def)
         if channel == CH_RUD then
             return state.rud
         end
+        if channel == CH_AIL then
+            return state.ail
+        end
         return 0
+    end
+
+    local function conditionPassed(state, condition)
+        local v = channelValue(state, condition.channel)
+        return (condition.dir == 1 and v > condition.threshold) or (condition.dir == -1 and v < -condition.threshold)
     end
 
     local function evalMove(state, step)
@@ -496,13 +644,19 @@ local function buildTrainer(def)
             return "wrong"
         end
 
-        local v = channelValue(state, step.channel)
-        local passed = (step.dir == 1 and v > step.threshold) or (step.dir == -1 and v < -step.threshold)
-
-        if not passed then
+        if not conditionPassed(state, step) then
             return "wrong"
         end
 
+        if type(step.requires) == "table" then
+            for _, requiredCondition in ipairs(step.requires) do
+                if not conditionPassed(state, requiredCondition) then
+                    return "wrong"
+                end
+            end
+        end
+
+        local v = channelValue(state, step.channel)
         local overshoot = state.thresholds.overshoot
         if overshoot and math.abs(v) > overshoot then
             return "overshoot"
@@ -516,13 +670,25 @@ local function buildTrainer(def)
             return false
         end
 
+        local allowedChannels = {
+            [step.channel] = true
+        }
+        if type(step.requires) == "table" then
+            for _, requiredCondition in ipairs(step.requires) do
+                if requiredCondition and requiredCondition.channel then
+                    allowedChannels[requiredCondition.channel] = true
+                end
+            end
+        end
+
         local t = state.thresholds
-        if step.channel == CH_ELE then
-            return math.abs(state.rud) > t.rudder
+        if (not allowedChannels[CH_RUD]) and math.abs(state.rud) > t.rudder then
+            return true
         end
-        if step.channel == CH_RUD then
-            return math.abs(state.ele) > t.elevator
+        if (not allowedChannels[CH_ELE]) and math.abs(state.ele) > t.elevator then
+            return true
         end
+
         return false
     end
 
@@ -537,8 +703,13 @@ local function buildTrainer(def)
         state.totalRolls = 0
         state.rollStreak = 0
         state.stepStartedAt = nowSeconds()
+        state.stepHoldStartedAt = 0
         state.lastErrorReason = ""
-        state.lastMessage = "Set direction with aileron"
+        if REQUIRE_ROLL_DIRECTION then
+            state.lastMessage = "Set direction with aileron"
+        else
+            state.lastMessage = "Start sequence"
+        end
     end
 
     local function registerMistake(state, reason)
@@ -557,7 +728,8 @@ local function buildTrainer(def)
         state.statusError = false
         state.errorLatch = false
         state.errorFrames = 0
-        state.waitForCenter = true
+        state.stepHoldStartedAt = 0
+        state.waitForCenter = REQUIRE_CENTER_BETWEEN_STEPS
         state.stepIndex = state.stepIndex + 1
         state.stepStartedAt = nowSeconds()
 
@@ -580,15 +752,17 @@ local function buildTrainer(def)
     local function updateTrainer(state)
         local now = nowSeconds()
 
-        local directionNow = rollDirectionFromInput(state)
-        if state.rollDir == 0 and state.stepIndex == 1 and not state.waitForCenter then
-            if directionNow ~= 0 then
-                state.rollDir = directionNow
-                state.stepStartedAt = now
-                state.lastMessage = directionNow == 1 and "Rolling right sequence" or "Rolling left sequence"
-            else
-                state.lastMessage = "Set direction with aileron"
-                return
+        if REQUIRE_ROLL_DIRECTION then
+            local directionNow = rollDirectionFromInput(state)
+            if state.rollDir == 0 and state.stepIndex == 1 and not state.waitForCenter then
+                if directionNow ~= 0 then
+                    state.rollDir = directionNow
+                    state.stepStartedAt = now
+                    state.lastMessage = directionNow == 1 and "Rolling right sequence" or "Rolling left sequence"
+                else
+                    state.lastMessage = "Set direction with aileron"
+                    return
+                end
             end
         end
 
@@ -602,11 +776,13 @@ local function buildTrainer(def)
             else
                 state.lastMessage = "Center elevator and rudder"
             end
+            state.stepHoldStartedAt = 0
             state.stickWasActive = false
             return
         end
 
         if not step then
+            state.stepHoldStartedAt = 0
             return
         end
 
@@ -614,6 +790,7 @@ local function buildTrainer(def)
         if stepTimeout and (now - state.stepStartedAt) > stepTimeout then
             registerMistake(state, "Step timeout")
             state.stepStartedAt = now
+            state.stepHoldStartedAt = 0
             state.stickWasActive = false
             return
         end
@@ -626,19 +803,38 @@ local function buildTrainer(def)
             state.errorFrames = 0
             state.errorLatch = false
             state.lastErrorReason = ""
+
+            local holdSeconds = step.holdSeconds
+            if holdSeconds and holdSeconds > 0 then
+                if not state.stepHoldStartedAt or state.stepHoldStartedAt <= 0 then
+                    state.stepHoldStartedAt = now
+                end
+
+                local remaining = holdSeconds - (now - state.stepHoldStartedAt)
+                if remaining > 0 then
+                    state.lastMessage = string.format("Hold %.1fs", remaining)
+                else
+                    registerSuccessStep(state)
+                end
+            else
+                state.stepHoldStartedAt = 0
+            end
         elseif result == "overshoot" then
+            state.stepHoldStartedAt = 0
             registerMistake(state, "Overshoot")
         elseif anyWrongMove(state, step) then
+            state.stepHoldStartedAt = 0
             state.errorFrames = state.errorFrames + 1
             if state.errorFrames >= ERROR_FRAMES_REQUIRED then
                 registerMistake(state, "Wrong axis")
             end
         else
+            state.stepHoldStartedAt = 0
             state.errorFrames = 0
             state.errorLatch = false
         end
 
-        if active and not state.stickWasActive then
+        if active and (not step.holdSeconds) and not state.stickWasActive then
             registerSuccessStep(state)
         end
 
@@ -833,6 +1029,29 @@ local function buildTrainer(def)
             end
         )
 
+        addNumericChoiceField(state, "Step hold",
+            function(s)
+                return s.thresholds.stepHold and clamp(toInt(s.thresholds.stepHold * 10, 0), 1, 50) or 0
+            end,
+            function(s, selected)
+                local value = toInt(selected, 0)
+                local parsed = clamp(toInt(value, 0), 0, 50)
+                if parsed <= 0 then
+                    s.thresholds.stepHold = nil
+                else
+                    s.thresholds.stepHold = clamp(parsed, 1, 50) / 10.0
+                end
+            end,
+            0, 50, 1,
+            function(v)
+                local n = toInt(v, 0)
+                if n <= 0 then
+                    return "Off"
+                end
+                return string.format("%.1fs", n / 10.0)
+            end
+        )
+
         local bestLine = form.addLine("Best streak")
         if form.addStaticText then
             form.addStaticText(bestLine, nil, tostring(state.bestStreak))
@@ -994,6 +1213,7 @@ local function buildTrainer(def)
             bestStreak = loadedBestStreak or 0,
             totalRolls = 0,
             stepStartedAt = nowSeconds(),
+            stepHoldStartedAt = 0,
             lastFrameAt = 0,
             nextInvalidateAt = 0,
             lastFocusKick = 0,
