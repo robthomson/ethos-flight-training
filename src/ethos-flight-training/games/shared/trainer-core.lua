@@ -569,8 +569,8 @@ local function buildTrainer(def)
         return nil
     end
 
-    local function stepFor(state, stepIndex)
-        local direction = state.rollDir
+    local function stepFor(state, stepIndex, directionOverride)
+        local direction = tonumber(directionOverride) or state.rollDir
         if REQUIRE_ROLL_DIRECTION and direction == 0 then
             return nil
         end
@@ -796,6 +796,20 @@ local function buildTrainer(def)
         end
 
         local result = evalMove(state, step)
+        -- If initial direction guess is wrong, auto-flip on step 1 when opposite pattern matches.
+        if REQUIRE_ROLL_DIRECTION and state.stepIndex == 1 and state.rollDir ~= 0 and result ~= "correct" then
+            local oppositeDir = -state.rollDir
+            local oppositeStep = stepFor(state, state.stepIndex, oppositeDir)
+            if oppositeStep then
+                local oppositeResult = evalMove(state, oppositeStep)
+                if oppositeResult == "correct" then
+                    state.rollDir = oppositeDir
+                    step = oppositeStep
+                    result = oppositeResult
+                    state.lastMessage = oppositeDir == 1 and "Rolling right sequence" or "Rolling left sequence"
+                end
+            end
+        end
         local active = result == "correct"
 
         if active then
