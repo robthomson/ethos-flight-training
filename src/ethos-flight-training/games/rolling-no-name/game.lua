@@ -16,50 +16,53 @@ return buildTrainer({
         stepHold = nil,
         rollIntent = 280
     },
-    -- Pulsing pattern while holding rudder+aileron on one side:
-    -- Left hold:  Down, Up, Down, Up
-    -- Right hold: Up, Down, Up, Down
+    -- Four-corner transmitter pattern.
+    -- "Down elevator" here means stick top / push.
+    -- Aileron is held for the chosen roll direction while rudder/elevator cycle.
+    -- Right roll: left rudder + down elevator -> left rudder + up elevator
+    --             -> right rudder + up elevator -> right rudder + down elevator
+    -- Left roll mirrors the rudder side.
     sequence = {
         {
-            name = "Pulse 1",
+            name = {right = "Down Elevator + Left Rudder", left = "Down Elevator + Right Rudder"},
             channel = "ele",
-            dir = {right = -1, left = 1},
+            dir = 1,
             threshold = "elevator",
             requires = {
                 {
                     channel = "rud",
-                    dir = {right = 1, left = -1},
+                    dir = {right = -1, left = 1},
                     threshold = "rudder"
                 },
                 {
                     channel = "ail",
-                    dir = {right = 1, left = -1},
+                    dir = {right = -1, left = 1},
                     threshold = "rollIntent"
                 }
             }
         },
         {
-            name = "Pulse 2",
+            name = {right = "Up Elevator + Left Rudder", left = "Up Elevator + Right Rudder"},
             channel = "ele",
-            dir = {right = 1, left = -1},
+            dir = -1,
             threshold = "elevator",
             requires = {
                 {
                     channel = "rud",
-                    dir = {right = 1, left = -1},
+                    dir = {right = -1, left = 1},
                     threshold = "rudder"
                 },
                 {
                     channel = "ail",
-                    dir = {right = 1, left = -1},
+                    dir = {right = -1, left = 1},
                     threshold = "rollIntent"
                 }
             }
         },
         {
-            name = "Pulse 3",
+            name = {right = "Up Elevator + Right Rudder", left = "Up Elevator + Left Rudder"},
             channel = "ele",
-            dir = {right = -1, left = 1},
+            dir = -1,
             threshold = "elevator",
             requires = {
                 {
@@ -69,15 +72,15 @@ return buildTrainer({
                 },
                 {
                     channel = "ail",
-                    dir = {right = 1, left = -1},
+                    dir = {right = -1, left = 1},
                     threshold = "rollIntent"
                 }
             }
         },
         {
-            name = "Pulse 4",
+            name = {right = "Down Elevator + Right Rudder", left = "Down Elevator + Left Rudder"},
             channel = "ele",
-            dir = {right = 1, left = -1},
+            dir = 1,
             threshold = "elevator",
             requires = {
                 {
@@ -87,7 +90,7 @@ return buildTrainer({
                 },
                 {
                     channel = "ail",
-                    dir = {right = 1, left = -1},
+                    dir = {right = -1, left = 1},
                     threshold = "rollIntent"
                 }
             }

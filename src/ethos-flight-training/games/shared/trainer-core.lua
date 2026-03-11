@@ -26,6 +26,7 @@ local function buildTrainer(def)
     local CONFIG_FILE = def.configFile or (GAME_ID .. ".cfg")
     local REQUIRE_CENTER_BETWEEN_STEPS = def.centerBetweenSteps ~= false
     local REQUIRE_ROLL_DIRECTION = def.requireRollDirection ~= false
+    local INVERT_ROLL_DIRECTION = def.invertRollDirection == true
 
     local DEFAULT_THRESHOLDS = {
         rudder = def.thresholds and def.thresholds.rudder or 300,
@@ -472,10 +473,15 @@ local function buildTrainer(def)
 
     local function rollDirectionFromInput(state)
         local t = state.thresholds
-        if state.ail > t.rollIntent then
+        local ail = state.ail
+        if INVERT_ROLL_DIRECTION then
+            ail = -ail
+        end
+
+        if ail > t.rollIntent then
             return 1
         end
-        if state.ail < -t.rollIntent then
+        if ail < -t.rollIntent then
             return -1
         end
         return 0

@@ -20,7 +20,7 @@ local games = {
     {
         id = "rolling-no-name",
         name = "Rolling NoName",
-        description = "Elevator-led rolling sequence trainer",
+        description = "Combined rudder/elevator rolling sequence trainer",
         modulePath = "SCRIPTS:/ethos-flight-training/games/rolling-no-name/game.lua",
         iconPath = "SCRIPTS:/ethos-flight-training/games/rolling-no-name/gfx/icon.png"
     }
