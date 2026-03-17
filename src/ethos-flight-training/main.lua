@@ -16,6 +16,13 @@ local games = {
         description = "Tighter throw windows with overshoot checks",
         modulePath = "SCRIPTS:/ethos-flight-training/games/rifle-roll/game.lua",
         iconPath = "SCRIPTS:/ethos-flight-training/games/rifle-roll/gfx/icon.png"
+    },
+    {
+        id = "rolling-no-name",
+        name = "Rolling NoName",
+        description = "Combined rudder/elevator rolling sequence trainer",
+        modulePath = "SCRIPTS:/ethos-flight-training/games/rolling-no-name/game.lua",
+        iconPath = "SCRIPTS:/ethos-flight-training/games/rolling-no-name/gfx/icon.png"
     }
 }
 
